@@ -34,7 +34,7 @@ func TestTorrentCollector_CollectWithNilDependencies(t *testing.T) {
 
 func BenchmarkTorrentCollector_Describe(b *testing.B) {
 	collector := collector.NewTorrentCollector(nil, nil, nil)
-	descChan := make(chan *prometheus.Desc, 20)
+	descChan := make(chan *prometheus.Desc, 32)
 
 	for b.Loop() {
 		collector.Describe(descChan)

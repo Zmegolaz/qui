@@ -26,6 +26,7 @@ type TorrentCollector struct {
 	torrentsPausedDesc           *prometheus.Desc
 	torrentsErrorDesc            *prometheus.Desc
 	torrentsCheckingDesc         *prometheus.Desc
+	torrentsByStatusDesc         *prometheus.Desc
 	sessionDownload              *prometheus.Desc
 	sessionUpload                *prometheus.Desc
 	allTimeDownload              *prometheus.Desc
@@ -36,6 +37,15 @@ type TorrentCollector struct {
 	trackerUploadedDesc          *prometheus.Desc
 	trackerDownloadedDesc        *prometheus.Desc
 	trackerTotalSizeDesc         *prometheus.Desc
+	sessionDlRateLimitDesc       *prometheus.Desc
+	sessionUpRateLimitDesc       *prometheus.Desc
+	dhtNodesDesc                 *prometheus.Desc
+	torrentsPerCategoryDesc      *prometheus.Desc
+	torrentsSizePerCategoryDesc  *prometheus.Desc
+	torrentsPerTagDesc           *prometheus.Desc
+	torrentsSizePerTagDesc       *prometheus.Desc
+	totalPeerConnectionsDesc     *prometheus.Desc
+	altSpeedLimitsDesc           *prometheus.Desc
 }
 
 func NewTorrentCollector(syncManager *qbittorrent.SyncManager, clientPool *qbittorrent.ClientPool, trackerCustomizationStore *models.TrackerCustomizationStore) *TorrentCollector {
@@ -72,6 +82,12 @@ func NewTorrentCollector(syncManager *qbittorrent.SyncManager, clientPool *qbitt
 			"qbittorrent_torrents_checking",
 			"Number of torrents being checked by instance",
 			[]string{"instance_id", "instance_name"},
+			nil,
+		),
+		torrentsByStatusDesc: prometheus.NewDesc(
+			"qbittorrent_torrents_status_count",
+			"Number of torrents by status and instance",
+			[]string{"instance_id", "instance_name", "status"},
 			nil,
 		),
 		sessionDownload: prometheus.NewDesc(
@@ -134,6 +150,60 @@ func NewTorrentCollector(syncManager *qbittorrent.SyncManager, clientPool *qbitt
 			[]string{"instance_id", "instance_name", "tracker_name"},
 			nil,
 		),
+		sessionDlRateLimitDesc: prometheus.NewDesc(
+			"qbittorrent_session_dl_rate_limit_bytes",
+			"Download rate limit in bytes/sec for the session by instance",
+			[]string{"instance_id", "instance_name"},
+			nil,
+		),
+		sessionUpRateLimitDesc: prometheus.NewDesc(
+			"qbittorrent_session_up_rate_limit_bytes",
+			"Upload rate limit in bytes/sec for the session by instance",
+			[]string{"instance_id", "instance_name"},
+			nil,
+		),
+		dhtNodesDesc: prometheus.NewDesc(
+			"qbittorrent_dht_nodes_count",
+			"Number of DHT nodes for the instance",
+			[]string{"instance_id", "instance_name"},
+			nil,
+		),
+		torrentsPerCategoryDesc: prometheus.NewDesc(
+			"qbittorrent_torrents_category_count",
+			"Number of torrents per category by instance",
+			[]string{"instance_id", "instance_name", "category"},
+			nil,
+		),
+		torrentsSizePerCategoryDesc: prometheus.NewDesc(
+			"qbittorrent_torrents_category_bytes",
+			"Total torrent size in bytes per category by instance",
+			[]string{"instance_id", "instance_name", "category"},
+			nil,
+		),
+		torrentsPerTagDesc: prometheus.NewDesc(
+			"qbittorrent_torrents_tag_count",
+			"Number of torrents per tag by instance",
+			[]string{"instance_id", "instance_name", "tag"},
+			nil,
+		),
+		torrentsSizePerTagDesc: prometheus.NewDesc(
+			"qbittorrent_torrents_tag_bytes",
+			"Total torrent size in bytes per tag by instance",
+			[]string{"instance_id", "instance_name", "tag"},
+			nil,
+		),
+		totalPeerConnectionsDesc: prometheus.NewDesc(
+			"qbittorrent_peer_connections_count",
+			"Total number of peer connections by instance",
+			[]string{"instance_id", "instance_name"},
+			nil,
+		),
+		altSpeedLimitsDesc: prometheus.NewDesc(
+			"qbittorrent_alt_speed_limits_enabled",
+			"1 if alt speed limits are enabled, 0 otherwise, by instance",
+			[]string{"instance_id", "instance_name"},
+			nil,
+		),
 	}
 }
 
@@ -143,6 +213,7 @@ func (c *TorrentCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.torrentsPausedDesc
 	ch <- c.torrentsErrorDesc
 	ch <- c.torrentsCheckingDesc
+	ch <- c.torrentsByStatusDesc
 	ch <- c.sessionDownload
 	ch <- c.sessionUpload
 	ch <- c.allTimeDownload
@@ -153,6 +224,15 @@ func (c *TorrentCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.trackerUploadedDesc
 	ch <- c.trackerDownloadedDesc
 	ch <- c.trackerTotalSizeDesc
+	ch <- c.sessionDlRateLimitDesc
+	ch <- c.sessionUpRateLimitDesc
+	ch <- c.dhtNodesDesc
+	ch <- c.torrentsPerCategoryDesc
+	ch <- c.torrentsSizePerCategoryDesc
+	ch <- c.torrentsPerTagDesc
+	ch <- c.torrentsSizePerTagDesc
+	ch <- c.totalPeerConnectionsDesc
+	ch <- c.altSpeedLimitsDesc
 }
 
 func (c *TorrentCollector) reportError(ch chan<- prometheus.Metric, instanceIDStr, instanceName, errorType string) {
@@ -254,6 +334,10 @@ func (c *TorrentCollector) Collect(ch chan<- prometheus.Metric) {
 			c.collectServerState(ch, response, instanceIDStr, instanceName)
 		}
 
+		if response != nil && response.Counts != nil {
+			c.collectLabelCounts(ch, response.Counts, instanceIDStr, instanceName)
+		}
+
 		log.Debug().
 			Int("instanceID", instance.ID).
 			Str("instanceName", instanceName).
@@ -309,6 +393,17 @@ func (c *TorrentCollector) collectStatusCounts(ch chan<- prometheus.Metric, stat
 			float64(checking),
 			instanceIDStr,
 			instanceName,
+		)
+	}
+
+	for name, count := range status {
+		ch <- prometheus.MustNewConstMetric(
+			c.torrentsByStatusDesc,
+			prometheus.GaugeValue,
+			float64(count),
+			instanceIDStr,
+			instanceName,
+			name,
 		)
 	}
 }
@@ -389,6 +484,68 @@ func (c *TorrentCollector) collectServerState(ch chan<- prometheus.Metric, respo
 		instanceIDStr,
 		instanceName,
 	)
+	ch <- prometheus.MustNewConstMetric(
+		c.sessionDlRateLimitDesc,
+		prometheus.GaugeValue,
+		float64(stats.DlRateLimit),
+		instanceIDStr,
+		instanceName,
+	)
+	ch <- prometheus.MustNewConstMetric(
+		c.sessionUpRateLimitDesc,
+		prometheus.GaugeValue,
+		float64(stats.UpRateLimit),
+		instanceIDStr,
+		instanceName,
+	)
+	ch <- prometheus.MustNewConstMetric(
+		c.dhtNodesDesc,
+		prometheus.GaugeValue,
+		float64(stats.DhtNodes),
+		instanceIDStr,
+		instanceName,
+	)
+	ch <- prometheus.MustNewConstMetric(
+		c.totalPeerConnectionsDesc,
+		prometheus.GaugeValue,
+		float64(stats.TotalPeerConnections),
+		instanceIDStr,
+		instanceName,
+	)
+	alt := 0.0
+	if stats.UseAltSpeedLimits {
+		alt = 1.0
+	}
+	ch <- prometheus.MustNewConstMetric(
+		c.altSpeedLimitsDesc,
+		prometheus.GaugeValue,
+		alt,
+		instanceIDStr,
+		instanceName,
+	)
+}
+
+func (c *TorrentCollector) collectLabelCounts(ch chan<- prometheus.Metric, counts *qbittorrent.TorrentCounts, instanceIDStr, instanceName string) {
+	emitLabelValues(ch, c.torrentsPerCategoryDesc, counts.Categories, instanceIDStr, instanceName)
+	emitLabelValues(ch, c.torrentsSizePerCategoryDesc, counts.CategorySizes, instanceIDStr, instanceName)
+	emitLabelValues(ch, c.torrentsPerTagDesc, counts.Tags, instanceIDStr, instanceName)
+	emitLabelValues(ch, c.torrentsSizePerTagDesc, counts.TagSizes, instanceIDStr, instanceName)
+}
+
+func emitLabelValues[V int | int64](ch chan<- prometheus.Metric, desc *prometheus.Desc, values map[string]V, instanceIDStr, instanceName string) {
+	for label, value := range values {
+		if label == "" {
+			label = "_"
+		}
+		ch <- prometheus.MustNewConstMetric(
+			desc,
+			prometheus.GaugeValue,
+			float64(value),
+			instanceIDStr,
+			instanceName,
+			label,
+		)
+	}
 }
 
 func mergeByName(groups map[trackergroup.Group]qbittorrent.TrackerTransferStats) map[string]qbittorrent.TrackerTransferStats {
